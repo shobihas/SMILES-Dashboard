@@ -1,4 +1,3 @@
-
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -18,7 +17,6 @@ st.set_page_config(page_title="SMILES Molecules Dashboard", layout="wide")
 @st.cache_data
 def load_data(path):
     df = pd.read_csv(path)
-    # Optional: Sample 5,000 rows if dataset is huge for faster dashboard rendering
     if len(df) > 5000:
         df = df.sample(5000, random_state=42).reset_index(drop=True)
     return df
@@ -31,36 +29,40 @@ def mol_from_smiles(smiles):
 
 @st.cache_data
 def compute_descriptors(df_input, smiles_col="SMILES"):
-    df = df_input.copy()
-    cols_to_add = [
-        "MolWt", "LogP", "NumHDonors", "NumHAcceptors",
-        "TPSA", "NumRotatableBonds", "NumAromaticRings",
-        "LipinskiViolations", "ValidSMILES"
-    ]
-    for c in cols_to_add:
-        if c not in df.columns:
-            df[c] = np.nan
+    df = df_input.copy().reset_index(drop=True)
+    records = []
 
-    for i, smi in enumerate(df[smiles_col].astype(str)):
+    for smi in df[smiles_col].astype(str):
         mol = mol_from_smiles(smi)
         if mol is None:
-            df.at[i, "ValidSMILES"] = False
+            records.append({
+                "MolWt": np.nan, "LogP": np.nan, "NumHDonors": np.nan,
+                "NumHAcceptors": np.nan, "TPSA": np.nan,
+                "NumRotatableBonds": np.nan, "NumAromaticRings": np.nan,
+                "LipinskiViolations": np.nan, "ValidSMILES": False
+            })
             continue
-        df.at[i, "ValidSMILES"] = True
-        df.at[i, "MolWt"] = Descriptors.MolWt(mol)
-        df.at[i, "LogP"] = Crippen.MolLogP(mol)
-        df.at[i, "NumHDonors"] = Lipinski.NumHDonors(mol)
-        df.at[i, "NumHAcceptors"] = Lipinski.NumHAcceptors(mol)
-        df.at[i, "TPSA"] = rdMolDescriptors.CalcTPSA(mol)
-        df.at[i, "NumRotatableBonds"] = Lipinski.NumRotatableBonds(mol)
-        df.at[i, "NumAromaticRings"] = rdMolDescriptors.CalcNumAromaticRings(mol)
 
-        violations = 0
-        if df.at[i, "MolWt"] > 500: violations += 1
-        if df.at[i, "LogP"] > 5: violations += 1
-        if df.at[i, "NumHDonors"] > 5: violations += 1
-        if df.at[i, "NumHAcceptors"] > 10: violations += 1
-        df.at[i, "LipinskiViolations"] = violations
+        mw = Descriptors.MolWt(mol)
+        logp = Crippen.MolLogP(mol)
+        hbd = Lipinski.NumHDonors(mol)
+        hba = Lipinski.NumHAcceptors(mol)
+        tpsa = rdMolDescriptors.CalcTPSA(mol)
+        rot_bonds = Lipinski.NumRotatableBonds(mol)
+        arom_rings = rdMolDescriptors.CalcNumAromaticRings(mol)
+
+        violations = int(mw > 500) + int(logp > 5) + int(hbd > 5) + int(hba > 10)
+
+        records.append({
+            "MolWt": mw, "LogP": logp, "NumHDonors": hbd,
+            "NumHAcceptors": hba, "TPSA": tpsa,
+            "NumRotatableBonds": rot_bonds, "NumAromaticRings": arom_rings,
+            "LipinskiViolations": violations, "ValidSMILES": True
+        })
+
+    desc_df = pd.DataFrame(records)
+    for col in desc_df.columns:
+        df[col] = desc_df[col]
 
     df["LipinskiDruglike"] = df["LipinskiViolations"] == 0
     return df
